@@ -10,6 +10,7 @@
 const TASKS_KEY = 'yawmi.tasks.v1';
 const LOG_KEY = 'yawmi.log.v1';
 const INSTALL_KEY = 'yawmi.install.v1';
+const PRAYERS_KEY = 'yawmi.prayers.v1';
 
 /* ---------- الأيام ---------- */
 
@@ -17,6 +18,8 @@ const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const WEEK_ORDER = [6, 0, 1, 2, 3, 4, 5];
 const DAY_NAME = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
 const DAY_SHORT = ['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'];
+const PRAYER_NAMES = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+const PRAYER_GROUP = 'prayer';
 const DEFAULT_TASKS = ['أذكار الصباح', 'أذكار المساء', 'قراءة سورة البقرة'];
 
 /* ---------- أيقونات ---------- */
@@ -28,6 +31,8 @@ const ICON = {
   xmark: SVG_OPEN + '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
   alert: SVG_OPEN + '<path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg>',
   back: SVG_OPEN + '<path d="M9 5l7 7-7 7"/></svg>',
+  chev: SVG_OPEN + '<path d="M15 5l-7 7 7 7"/></svg>',
+  link: SVG_OPEN + '<path d="M10.5 13.5a3.6 3.6 0 0 0 5.1 0l2.6-2.6a3.6 3.6 0 0 0-5.1-5.1l-1.3 1.3"/><path d="M13.5 10.5a3.6 3.6 0 0 0-5.1 0l-2.6 2.6a3.6 3.6 0 0 0 5.1 5.1l1.3-1.3"/></svg>',
   install: SVG_OPEN + '<path d="M12 4v9M8.5 9.5 12 13l3.5-3.5"/><path d="M5 15.5v2.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.5"/></svg>'
 };
 
@@ -97,7 +102,7 @@ function writeStore(key, value) {
 /* ---------- المهام ---------- */
 
 function newTask() {
-  return { id: '', name: '', days: ALL_DAYS.slice(), created: today() };
+  return { id: '', name: '', days: ALL_DAYS.slice(), created: today(), link: '' };
 }
 
 function cleanTask(raw, index) {
@@ -109,29 +114,73 @@ function cleanTask(raw, index) {
     id: text(row.id, 60) || 't-restored-' + Date.now().toString(36) + '-' + index,
     name: text(row.name, 80),
     days: days.length ? days.sort() : ALL_DAYS.slice(),
-    created: text(row.created, 10) || today()
+    created: text(row.created, 10) || today(),
+    link: cleanLink(row.link),
+    group: row.group === PRAYER_GROUP ? PRAYER_GROUP : ''
   };
+}
+
+/* ---------- لينك المهمة ---------- */
+
+/* بياخد اللينك زي ما اتكتب (حتى من غير https) ويرجّع لينك مظبوط، أو فاضي لو مش لينك */
+function cleanLink(value) {
+  const raw = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  const guess = hasScheme ? raw : (/^[\w-]+(\.[\w-]+)+/.test(raw) ? 'https://' + raw : raw);
+  try {
+    const url = new URL(guess);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    if (!url.hostname || url.hostname.indexOf('.') === -1) return '';
+    return url.href;
+  } catch (error) {
+    return '';
+  }
+}
+
+function linkHost(link) {
+  try {
+    return new URL(link).hostname.replace(/^www\./, '');
+  } catch (error) {
+    return '';
+  }
+}
+
+function seedTask(id, name, group) {
+  return { id: id, name: name, days: ALL_DAYS.slice(), created: today(), link: '', group: group || '' };
+}
+
+/* الصلوات الخمس بتتضاف مرة واحدة بس، من غير ما تلمس المهام أو العلامات اللي موجودة */
+function addPrayerTasks(list) {
+  if (readStore(PRAYERS_KEY, false) === true) return list;
+  let next = list.slice();
+  const hasGroup = next.some((task) => task.group === PRAYER_GROUP);
+  if (!hasGroup) {
+    PRAYER_NAMES.forEach((name, index) => {
+      next = next.concat([seedTask('t-prayer-' + index, name, PRAYER_GROUP)]);
+    });
+  }
+  if (next.length !== list.length) writeStore(TASKS_KEY, next);
+  writeStore(PRAYERS_KEY, true);
+  return next;
 }
 
 function loadTasks() {
   let raw = null;
   try { raw = localStorage.getItem(TASKS_KEY); } catch (error) { raw = null; }
   if (raw == null) {
-    const seeded = DEFAULT_TASKS.map((name, index) => ({
-      id: 't-seed-' + index,
-      name: name,
-      days: ALL_DAYS.slice(),
-      created: today()
-    }));
+    const seeded = DEFAULT_TASKS.map((name, index) => seedTask('t-seed-' + index, name));
     writeStore(TASKS_KEY, seeded);
-    return seeded;
+    return addPrayerTasks(seeded);
   }
+  let list = [];
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(cleanTask).filter((task) => task.name) : [];
+    list = Array.isArray(parsed) ? parsed.map(cleanTask).filter((task) => task.name) : [];
   } catch (error) {
-    return [];
+    list = [];
   }
+  return addPrayerTasks(list);
 }
 
 function loadLog() {
@@ -207,14 +256,46 @@ function streakLabel(n) {
 }
 
 function bestStreak() {
-  return tasks.reduce((max, task) => Math.max(max, streakOf(task)), 0);
+  return normalTasks().reduce((max, task) => Math.max(max, streakOf(task)), 0);
+}
+
+/* ---------- الصلاة كمجموعة واحدة ---------- */
+
+function prayerTasks() {
+  return tasks.filter((task) => task.group === PRAYER_GROUP);
+}
+
+function normalTasks() {
+  return tasks.filter((task) => task.group !== PRAYER_GROUP);
+}
+
+function prayersDoneOn(iso) {
+  return prayerTasks().filter((task) => markOf(task.id, iso) === 'done').length;
+}
+
+function prayersAllDone(iso) {
+  const list = prayerTasks();
+  return list.length > 0 && list.every((task) => markOf(task.id, iso) === 'done');
+}
+
+function prayerStreak() {
+  const iso = today();
+  let count = prayersAllDone(iso) ? 1 : 0;
+  const cursor = new Date(iso + 'T00:00:00');
+  for (let i = 1; i < 400; i += 1) {
+    const day = new Date(cursor);
+    day.setDate(cursor.getDate() - i);
+    if (prayersAllDone(dateStr(day))) count += 1;
+    else break;
+  }
+  return count;
 }
 
 /* ---------- أرقام النهاردة ---------- */
 
 function todayTasks() {
   const iso = today();
-  return tasks.filter((task) => isScheduled(task, iso) && iso >= task.created);
+  return normalTasks().filter((task) => isScheduled(task, iso) && iso >= task.created);
 }
 
 function tasksDoneToday() {
@@ -223,8 +304,9 @@ function tasksDoneToday() {
 }
 
 function todayRate() {
-  const due = todayTasks().length;
-  const done = tasksDoneToday();
+  const iso = today();
+  const due = todayTasks().length + (prayerTasks().length ? 1 : 0);
+  const done = tasksDoneToday() + (prayersAllDone(iso) ? 1 : 0);
   return { due: due, done: done, pct: due ? Math.round((done / due) * 100) : 0 };
 }
 
@@ -232,14 +314,19 @@ function todayRate() {
 function weekRate() {
   const iso = today();
   const dates = weekDates().filter((date) => date <= iso);
+  const normal = normalTasks();
   let due = 0;
   let done = 0;
-  tasks.forEach((task) => {
-    dates.forEach((date) => {
+  dates.forEach((date) => {
+    normal.forEach((task) => {
       if (date < task.created || !isScheduled(task, date)) return;
       due += 1;
       if (markOf(task.id, date) === 'done') done += 1;
     });
+    if (prayerTasks().length) {
+      due += 1;
+      if (prayersAllDone(date)) done += 1;
+    }
   });
   return { due: due, done: done, pct: due ? Math.round((done / due) * 100) : 0 };
 }
@@ -257,6 +344,7 @@ let installEvent = null;
 let installDismissed = readStore(INSTALL_KEY, false) === true;
 let dayStamp = today();
 let updateReady = false;
+let prayerOpen = false;
 
 const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
@@ -360,6 +448,11 @@ function taskCard(task) {
     + '</div>'
     + weekHTML(task)
     + (scheduledToday ? '' : '<p class="ym-note">مش من ضمن مهام النهاردة</p>')
+    + (task.link
+      ? '<a class="ym-linkbtn" href="' + esc(task.link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(task.link) + '">'
+        + '<span class="ym-linkbtn-main">' + ICON.link + 'افتح اللينك</span>'
+        + '<span class="ym-linkbtn-host">' + esc(linkHost(task.link)) + '</span></a>'
+      : '')
     + '<div class="ym-actions">'
     + '<button type="button" class="ym-mark is-done" data-action="task-mark" data-id="' + esc(task.id) + '" data-value="done" aria-pressed="' + (mark === 'done' ? 'true' : 'false') + '">' + ICON.check + 'عملتها</button>'
     + '<button type="button" class="ym-mark is-miss" data-action="task-mark" data-id="' + esc(task.id) + '" data-value="missed" aria-pressed="' + (mark === 'missed' ? 'true' : 'false') + '">' + ICON.xmark + 'فاتت</button>'
@@ -375,18 +468,71 @@ function emptyHTML() {
     + '</div>';
 }
 
+function prayerDotsHTML() {
+  const iso = today();
+  return '<div class="ym-pdots">' + prayerTasks().map((task) => {
+    const mark = markOf(task.id, iso);
+    return '<span class="ym-pdot is-' + (mark || 'none') + '" title="' + esc(task.name) + '"></span>';
+  }).join('') + '</div>';
+}
+
+function prayerCardHTML() {
+  const list = prayerTasks();
+  if (!list.length) return '';
+  const iso = today();
+  const done = prayersDoneOn(iso);
+  const streak = prayerStreak();
+  const line = done === list.length ? 'خلصت الخمسة النهاردة' : 'صليت ' + done + ' من ' + list.length;
+  return '<article class="ym-card ym-prayer" data-action="prayer-open" role="button" tabindex="0">'
+    + '<div class="ym-card-head">'
+    + '<span class="ym-name is-static">الصلاة</span>'
+    + '<span class="ym-streak' + (streak ? '' : ' is-zero') + '">' + esc(streakLabel(streak)) + '</span>'
+    + '</div>'
+    + prayerDotsHTML()
+    + '<div class="ym-prayer-foot"><span class="ym-prayer-count">' + esc(line) + '</span>'
+    + '<span class="ym-prayer-open">افتح الصلاة' + ICON.chev + '</span></div>'
+    + '</article>';
+}
+
+function prayerSheetHTML() {
+  if (!prayerOpen) return '';
+  const iso = today();
+  const list = prayerTasks();
+  if (!list.length) return '';
+  const rows = list.map((task) => {
+    const mark = markOf(task.id, iso);
+    return '<div class="ym-prow">'
+      + '<span class="ym-pname">' + esc(task.name) + '</span>'
+      + '<div class="ym-pactions">'
+      + '<button type="button" class="ym-pmark is-done" data-action="prayer-mark" data-id="' + esc(task.id) + '" data-value="done" aria-pressed="' + (mark === 'done' ? 'true' : 'false') + '" aria-label="' + esc(task.name) + ' prayed">' + ICON.check + '</button>'
+      + '<button type="button" class="ym-pmark is-miss" data-action="prayer-mark" data-id="' + esc(task.id) + '" data-value="missed" aria-pressed="' + (mark === 'missed' ? 'true' : 'false') + '" aria-label="' + esc(task.name) + ' missed">' + ICON.xmark + '</button>'
+      + '</div></div>';
+  }).join('');
+  return '<div class="ym-sheet-wrap">'
+    + '<div class="ym-sheet-back" data-action="prayer-close"></div>'
+    + '<div class="ym-sheet" role="dialog" aria-modal="true" aria-label="الصلاة">'
+    + '<div class="ym-sheet-head"><div>'
+    + '<h2 class="ym-sheet-title">الصلاة</h2>'
+    + '<p class="ym-sheet-sub">علّم على كل صلاة صليتها النهاردة · ' + prayersDoneOn(iso) + ' من ' + list.length + '</p>'
+    + '</div><button type="button" class="ym-sheet-x" data-action="prayer-close" aria-label="اقفل">&times;</button></div>'
+    + '<div class="ym-prows">' + rows + '</div>'
+    + '</div></div>';
+}
+
 function tasksViewHTML() {
   if (tasks.length === 0) return '<section class="ym-view">' + emptyHTML() + '</section>';
   const iso = today();
-  const ordered = tasks.slice().sort((a, b) => {
+  const prayers = prayerTasks().length;
+  const ordered = normalTasks().slice().sort((a, b) => {
     const at = isScheduled(a, iso) && iso >= a.created ? 0 : 1;
     const bt = isScheduled(b, iso) && iso >= b.created ? 0 : 1;
     return at - bt;
   });
-  const due = todayTasks().length;
+  const due = todayTasks().length + (prayers ? 1 : 0);
+  const cards = ordered.length + (prayers ? 1 : 0);
   return '<section class="ym-view">'
-    + '<div class="ym-viewhead"><h2 class="ym-viewtitle">مهامك</h2><span class="ym-viewmeta">' + tasks.length + ' مهام · ' + due + ' النهاردة</span></div>'
-    + '<div class="ym-list">' + ordered.map(taskCard).join('') + '</div>'
+    + '<div class="ym-viewhead"><h2 class="ym-viewtitle">مهامك</h2><span class="ym-viewmeta">' + cards + ' مهام · ' + due + ' النهاردة</span></div>'
+    + '<div class="ym-list">' + prayerCardHTML() + ordered.map(taskCard).join('') + '</div>'
     + '<button type="button" class="ym-addrow" data-action="task-add">' + ICON.plus + 'مهمة جديدة</button>'
     + '<p class="ym-hint">اضغط على اسم المهمة لو عايز تعدّلها أو تمسحها. اليوم بيبدأ من جديد بعد نص الليل، وعلامات الأيام اللي فاتت بتفضل محفوظة.</p>'
     + '</section>';
@@ -409,6 +555,14 @@ function taskFormHTML() {
 
     + '<div class="ym-fieldset">'
     + fieldHTML('اسم المهمة', '<input id="ym-task-name" class="ym-input" data-field="task-name" value="' + esc(d.name) + '" placeholder="أذكار الصباح، رياضة، مراجعة إنجليزي" autocomplete="off">', 'ym-task-name')
+    + '</div>'
+
+    + '<div class="ym-fieldset">'
+    + '<label class="ym-field" for="ym-task-link"><span class="ym-label">لينك (اختياري)</span>'
+    + '<input id="ym-task-link" class="ym-input is-ltr" data-field="task-link" type="url" inputmode="url" dir="ltr" value="' + esc(d.link || '') + '" placeholder="https://youtu.be/..." autocomplete="off" spellcheck="false">'
+    + '</label>'
+    + '<p class="ym-fieldnote">حط لينك الفيديو أو الصفحة اللي هتشتغل عليها، وهتلاقي زرار «افتح اللينك» على المهمة.</p>'
+    + (d.link ? '<button type="button" class="ym-linkclear" data-action="task-link-clear">امسح اللينك</button>' : '')
     + '</div>'
 
     + '<div class="ym-fieldset">'
@@ -448,6 +602,7 @@ function render() {
   app.innerHTML = '<div class="ym">'
     + (toast ? '<div class="ym-toast" role="status">' + ICON.check + esc(toast) + '</div>' : '')
     + (taskDraft ? taskFormHTML() : mainHTML())
+    + prayerSheetHTML()
     + '</div>';
 }
 
@@ -498,11 +653,19 @@ function saveTaskDraft() {
     render();
     return;
   }
+  const rawLink = String(taskDraft.link || '').trim();
+  const link = cleanLink(rawLink);
+  if (rawLink && !link) {
+    taskError = 'اللينك مش مظبوط. انسخه من المتصفح كامل، لازم يبدأ بـ https://';
+    render();
+    return;
+  }
   const record = {
     id: taskDraft.id,
     name: name,
     days: taskDraft.days.slice().sort(),
-    created: taskDraft.created || today()
+    created: taskDraft.created || today(),
+    link: link
   };
   if (taskDraftIsNew) {
     record.id = 't-' + Date.now().toString(36);
@@ -573,7 +736,7 @@ document.addEventListener('click', (event) => {
   if (action === 'task-add') { openTaskForm(newTask(), true); return; }
   if (action === 'task-edit') {
     const found = tasks.filter((task) => task.id === target.dataset.id)[0];
-    if (found) openTaskForm({ id: found.id, name: found.name, days: found.days.slice(), created: found.created }, false);
+    if (found) openTaskForm({ id: found.id, name: found.name, days: found.days.slice(), created: found.created, link: found.link }, false);
     return;
   }
   if (action === 'task-day') {
@@ -592,6 +755,20 @@ document.addEventListener('click', (event) => {
     render();
     return;
   }
+  if (action === 'task-link-clear') {
+    if (!taskDraft) return;
+    taskDraft.link = '';
+    taskError = '';
+    render();
+    window.setTimeout(() => {
+      const input = document.getElementById('ym-task-link');
+      if (input) input.focus();
+    }, 40);
+    return;
+  }
+  if (action === 'prayer-open') { prayerOpen = true; render(); return; }
+  if (action === 'prayer-close') { prayerOpen = false; render(); return; }
+  if (action === 'prayer-mark') { toggleTaskMark(target.dataset.id, value); return; }
   if (action === 'task-save') { saveTaskDraft(); return; }
   if (action === 'task-cancel') { closeTaskForm(); return; }
   if (action === 'task-delete') { deleteTaskDraft(); return; }
@@ -606,10 +783,15 @@ document.addEventListener('click', (event) => {
   if (action === 'reload') { window.location.reload(); return; }
 });
 
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && prayerOpen) { prayerOpen = false; render(); }
+});
+
 document.addEventListener('input', (event) => {
   const field = event.target.dataset ? event.target.dataset.field : '';
-  if (field !== 'task-name') return;
-  if (taskDraft) { taskDraft.name = event.target.value; taskError = ''; }
+  if (!taskDraft) return;
+  if (field === 'task-name') { taskDraft.name = event.target.value; taskError = ''; return; }
+  if (field === 'task-link') { taskDraft.link = event.target.value; taskError = ''; }
 });
 
 window.addEventListener('storage', (event) => {
