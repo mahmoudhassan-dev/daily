@@ -1,7 +1,7 @@
 /* يومي — service worker: يخلي التطبيق يفتح ويشتغل من غير نت */
 'use strict';
 
-const VERSION = 'yawmi-v1';
+const VERSION = 'yawmi-v2';
 const SHELL = [
   './',
   './index.html',
@@ -31,7 +31,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key)));
+    await Promise.all(keys
+      .filter((key) => key.indexOf('yawmi-') === 0 && key !== VERSION)
+      .map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
