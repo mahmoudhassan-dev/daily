@@ -1,7 +1,7 @@
 /* يومي — service worker: يخلي التطبيق يفتح ويشتغل من غير نت */
 'use strict';
 
-const VERSION = 'yawmi-v4';
+const VERSION = 'yawmi-v5';
 const SHELL = [
   './',
   './index.html',
@@ -23,11 +23,7 @@ const SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(VERSION);
-    /* cache: 'reload' عشان التحديث ميجيش من كاش المتصفح القديم */
-    await Promise.all(SHELL.map(async (url) => {
-      const response = await fetch(new Request(url, { cache: 'reload' }));
-      if (response && response.ok) await cache.put(url, response);
-    }));
+    await cache.addAll(SHELL);
     await self.skipWaiting();
   })());
 });
