@@ -1,7 +1,7 @@
 /* يومي — service worker: يخلي التطبيق يفتح ويشتغل من غير نت */
 'use strict';
 
-const VERSION = 'yawmi-v2';
+const VERSION = 'yawmi-v3';
 const SHELL = [
   './',
   './index.html',

@@ -28,6 +28,7 @@ const ICON = {
   xmark: SVG_OPEN + '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
   alert: SVG_OPEN + '<path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg>',
   back: SVG_OPEN + '<path d="M9 5l7 7-7 7"/></svg>',
+  link: SVG_OPEN + '<path d="M10.5 13.5a3.6 3.6 0 0 0 5.1 0l2.6-2.6a3.6 3.6 0 0 0-5.1-5.1l-1.3 1.3"/><path d="M13.5 10.5a3.6 3.6 0 0 0-5.1 0l-2.6 2.6a3.6 3.6 0 0 0 5.1 5.1l1.3-1.3"/></svg>',
   install: SVG_OPEN + '<path d="M12 4v9M8.5 9.5 12 13l3.5-3.5"/><path d="M5 15.5v2.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.5"/></svg>'
 };
 
@@ -97,7 +98,7 @@ function writeStore(key, value) {
 /* ---------- المهام ---------- */
 
 function newTask() {
-  return { id: '', name: '', days: ALL_DAYS.slice(), created: today() };
+  return { id: '', name: '', days: ALL_DAYS.slice(), created: today(), link: '' };
 }
 
 function cleanTask(raw, index) {
@@ -109,8 +110,35 @@ function cleanTask(raw, index) {
     id: text(row.id, 60) || 't-restored-' + Date.now().toString(36) + '-' + index,
     name: text(row.name, 80),
     days: days.length ? days.sort() : ALL_DAYS.slice(),
-    created: text(row.created, 10) || today()
+    created: text(row.created, 10) || today(),
+    link: cleanLink(row.link)
   };
+}
+
+/* ---------- لينك المهمة ---------- */
+
+/* بياخد اللينك زي ما اتكتب (حتى من غير https) ويرجّع لينك مظبوط، أو فاضي لو مش لينك */
+function cleanLink(value) {
+  const raw = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  const guess = hasScheme ? raw : (/^[\w-]+(\.[\w-]+)+/.test(raw) ? 'https://' + raw : raw);
+  try {
+    const url = new URL(guess);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    if (!url.hostname || url.hostname.indexOf('.') === -1) return '';
+    return url.href;
+  } catch (error) {
+    return '';
+  }
+}
+
+function linkHost(link) {
+  try {
+    return new URL(link).hostname.replace(/^www\./, '');
+  } catch (error) {
+    return '';
+  }
 }
 
 function loadTasks() {
@@ -360,6 +388,11 @@ function taskCard(task) {
     + '</div>'
     + weekHTML(task)
     + (scheduledToday ? '' : '<p class="ym-note">مش من ضمن مهام النهاردة</p>')
+    + (task.link
+      ? '<a class="ym-linkbtn" href="' + esc(task.link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(task.link) + '">'
+        + '<span class="ym-linkbtn-main">' + ICON.link + 'افتح اللينك</span>'
+        + '<span class="ym-linkbtn-host">' + esc(linkHost(task.link)) + '</span></a>'
+      : '')
     + '<div class="ym-actions">'
     + '<button type="button" class="ym-mark is-done" data-action="task-mark" data-id="' + esc(task.id) + '" data-value="done" aria-pressed="' + (mark === 'done' ? 'true' : 'false') + '">' + ICON.check + 'عملتها</button>'
     + '<button type="button" class="ym-mark is-miss" data-action="task-mark" data-id="' + esc(task.id) + '" data-value="missed" aria-pressed="' + (mark === 'missed' ? 'true' : 'false') + '">' + ICON.xmark + 'فاتت</button>'
@@ -409,6 +442,14 @@ function taskFormHTML() {
 
     + '<div class="ym-fieldset">'
     + fieldHTML('اسم المهمة', '<input id="ym-task-name" class="ym-input" data-field="task-name" value="' + esc(d.name) + '" placeholder="أذكار الصباح، رياضة، مراجعة إنجليزي" autocomplete="off">', 'ym-task-name')
+    + '</div>'
+
+    + '<div class="ym-fieldset">'
+    + '<label class="ym-field" for="ym-task-link"><span class="ym-label">لينك (اختياري)</span>'
+    + '<input id="ym-task-link" class="ym-input is-ltr" data-field="task-link" type="url" inputmode="url" dir="ltr" value="' + esc(d.link || '') + '" placeholder="https://youtu.be/..." autocomplete="off" spellcheck="false">'
+    + '</label>'
+    + '<p class="ym-fieldnote">حط لينك الفيديو أو الصفحة اللي هتشتغل عليها، وهتلاقي زرار «افتح اللينك» على المهمة.</p>'
+    + (d.link ? '<button type="button" class="ym-linkclear" data-action="task-link-clear">امسح اللينك</button>' : '')
     + '</div>'
 
     + '<div class="ym-fieldset">'
@@ -498,11 +539,19 @@ function saveTaskDraft() {
     render();
     return;
   }
+  const rawLink = String(taskDraft.link || '').trim();
+  const link = cleanLink(rawLink);
+  if (rawLink && !link) {
+    taskError = 'اللينك مش مظبوط. اكتبه زي كده: https://youtu.be/...';
+    render();
+    return;
+  }
   const record = {
     id: taskDraft.id,
     name: name,
     days: taskDraft.days.slice().sort(),
-    created: taskDraft.created || today()
+    created: taskDraft.created || today(),
+    link: link
   };
   if (taskDraftIsNew) {
     record.id = 't-' + Date.now().toString(36);
@@ -573,7 +622,7 @@ document.addEventListener('click', (event) => {
   if (action === 'task-add') { openTaskForm(newTask(), true); return; }
   if (action === 'task-edit') {
     const found = tasks.filter((task) => task.id === target.dataset.id)[0];
-    if (found) openTaskForm({ id: found.id, name: found.name, days: found.days.slice(), created: found.created }, false);
+    if (found) openTaskForm({ id: found.id, name: found.name, days: found.days.slice(), created: found.created, link: found.link }, false);
     return;
   }
   if (action === 'task-day') {
@@ -592,6 +641,17 @@ document.addEventListener('click', (event) => {
     render();
     return;
   }
+  if (action === 'task-link-clear') {
+    if (!taskDraft) return;
+    taskDraft.link = '';
+    taskError = '';
+    render();
+    window.setTimeout(() => {
+      const input = document.getElementById('ym-task-link');
+      if (input) input.focus();
+    }, 40);
+    return;
+  }
   if (action === 'task-save') { saveTaskDraft(); return; }
   if (action === 'task-cancel') { closeTaskForm(); return; }
   if (action === 'task-delete') { deleteTaskDraft(); return; }
@@ -608,8 +668,9 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('input', (event) => {
   const field = event.target.dataset ? event.target.dataset.field : '';
-  if (field !== 'task-name') return;
-  if (taskDraft) { taskDraft.name = event.target.value; taskError = ''; }
+  if (!taskDraft) return;
+  if (field === 'task-name') { taskDraft.name = event.target.value; taskError = ''; return; }
+  if (field === 'task-link') { taskDraft.link = event.target.value; taskError = ''; }
 });
 
 window.addEventListener('storage', (event) => {
